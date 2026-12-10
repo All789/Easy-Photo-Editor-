@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,9 +100,9 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var showNewProjectDialog by remember { mutableStateOf(false) }
-    var showCameraDialog by remember { mutableStateOf(false) }
-    var pendingBgRemoveMode by remember { mutableStateOf(false) }
+    var showNewProjectDialog by rememberSaveable { mutableStateOf(false) }
+    var showCameraDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingBgRemoveMode by rememberSaveable { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val galleryPicker = rememberLauncherForActivityResult(
@@ -256,8 +257,12 @@ fun HomeScreen(
             onDismiss = { showCameraDialog = false },
             onPhotoCaptured = { bitmap ->
                 showCameraDialog = false
-                viewModel.openWithPhotoDirectly(bitmap, "Camera Photo")
-                onOpenEditor(false)
+                if (!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+                    viewModel.openWithPhotoDirectly(bitmap, "Camera Photo")
+                    onOpenEditor(false)
+                } else {
+                    localError = "Captured photo could not be opened. Please try again."
+                }
             }
         )
     }

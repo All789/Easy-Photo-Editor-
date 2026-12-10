@@ -1,0 +1,22 @@
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+.build-outputs/
+captures/
+
+# Local environment / IDE
+local.properties
+*.iml
+.idea/
+.DS_Store
+*.hprof
+
+# Never commit secret release keystores
+*.jks
+*.p12
+*.pfx
+release-keystore.*
+!debug.keystore
+!debug.keystore.base64

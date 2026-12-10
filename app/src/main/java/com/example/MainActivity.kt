@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.EditorScreen
 import com.example.ui.HomeScreen
@@ -23,8 +24,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             EasyPhotoEditorTheme {
                 val editorViewModel: EditorViewModel = viewModel()
-                var currentScreen by remember { mutableStateOf(CurrentScreen.INTRO) }
-                var launchedWithCreatedPage by remember { mutableStateOf(false) }
+                var currentScreen by rememberSaveable { mutableStateOf(CurrentScreen.INTRO) }
+                var launchedWithCreatedPage by rememberSaveable { mutableStateOf(false) }
 
                 when (currentScreen) {
                     CurrentScreen.INTRO -> {

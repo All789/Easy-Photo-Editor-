@@ -53,13 +53,23 @@ object ImageProcessor {
                 inSampleSize *= 2
             }
 
-            val decodeOptions = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            var decoded: Bitmap? = null
+            var attemptSample = inSampleSize
+            for (attempt in 0 until 3) {
+                try {
+                    val decodeOptions = BitmapFactory.Options().apply {
+                        this.inSampleSize = attemptSample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    decoded = resolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)
+                    }
+                    if (decoded != null) break
+                } catch (_: OutOfMemoryError) {
+                    attemptSample *= 2
+                }
             }
-            val decoded = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: return null
+            if (decoded == null) return null
 
             val orientation = resolver.openInputStream(uri)?.use { stream ->
                 runCatching {
@@ -71,16 +81,34 @@ object ImageProcessor {
             } ?: ExifInterface.ORIENTATION_NORMAL
 
             val oriented = applyExifOrientation(decoded, orientation)
-            if (max(oriented.width, oriented.height) > maxDimension) {
-                val scale = maxDimension.toFloat() / max(oriented.width, oriented.height)
+            if (oriented !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            val safeMax = maxDimension.coerceAtLeast(256)
+            if (max(oriented.width, oriented.height) > safeMax) {
+                val scale = safeMax.toFloat() / max(oriented.width, oriented.height)
                 val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
                 val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
-                scaleBitmapHighQuality(oriented, targetW, targetH)
+                val scaled = scaleBitmapHighQuality(oriented, targetW, targetH)
+                if (scaled !== oriented && !oriented.isRecycled) {
+                    oriented.recycle()
+                }
+                scaled
             } else {
-                oriented.copy(Bitmap.Config.ARGB_8888, true)
+                if (oriented.config == Bitmap.Config.ARGB_8888 && oriented.isMutable) {
+                    oriented
+                } else {
+                    val copy = oriented.copy(Bitmap.Config.ARGB_8888, true)
+                    if (copy != null) {
+                        if (!oriented.isRecycled) oriented.recycle()
+                        copy
+                    } else {
+                        oriented
+                    }
+                }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            t.printStackTrace()
             null
         }
     }
@@ -93,9 +121,21 @@ object ImageProcessor {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
             else -> return bitmap
         }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        return try {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (_: Throwable) {
+            bitmap
+        }
     }
 
     /**
