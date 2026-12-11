@@ -80,16 +80,26 @@ jobs:
           KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
+          STATUS_B64=$([ -n "$KEYSTORE_B64" ] && echo "SET" || echo "MISSING")
+          STATUS_STORE=$([ -n "$STORE_PASS" ] && echo "SET" || echo "MISSING")
+          STATUS_ALIAS=$([ -n "$KEY_ALIAS" ] && echo "SET" || echo "MISSING")
+          STATUS_KEY=$([ -n "$KEY_PASS" ] && echo "SET" || echo "MISSING (falls back to store pass)")
+          echo "status_b64=$STATUS_B64" >> "$GITHUB_OUTPUT"
+          echo "status_store=$STATUS_STORE" >> "$GITHUB_OUTPUT"
+          echo "status_alias=$STATUS_ALIAS" >> "$GITHUB_OUTPUT"
+          echo "status_key=$STATUS_KEY" >> "$GITHUB_OUTPUT"
+
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
             echo "has_keystore=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
             if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-              echo "::error::Add RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD in GitHub Secrets."
+              echo "::error::Add RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD in GitHub Repository Secrets."
               exit 1
             else
-              echo "::warning::Release keystore secrets are missing. Add them in GitHub Settings > Secrets and variables > Actions."
+              echo "::warning::Release keystore secrets are missing ($STATUS_B64 / $STATUS_STORE / $STATUS_ALIAS). Add them under Settings > Secrets and variables > Actions > Repository secrets."
             fi
           fi
 
@@ -150,13 +160,16 @@ jobs:
             jarsigner -verify "$SIGNED_AAB"
           fi
 
-      - name: Fallback unsigned/debug APK when secrets not added yet
+      - name: Fallback debug-signed APK & AAB when secrets not added yet
         if: steps.check_secrets.outputs.has_keystore != 'true'
         run: |
           mkdir -p release-output
           VER="${{ steps.app_meta.outputs.version_name }}"
           CODE="${{ steps.app_meta.outputs.version_code }}"
           cp app/build/outputs/apk/release/app-release.apk "release-output/EasyPhotoEditor-v${VER}-${CODE}-debug-signed.apk"
+          if [ -f "app/build/outputs/bundle/release/app-release.aab" ]; then
+            cp app/build/outputs/bundle/release/app-release.aab "release-output/EasyPhotoEditor-v${VER}-${CODE}-debug-signed.aab"
+          fi
 
       - name: Cleanup temporary keystore
         if: always()
@@ -185,4 +198,5 @@ jobs:
             echo "- **Package ID:** \`${{ steps.app_meta.outputs.app_id }}\`"
             echo "- **Version:** \`${{ steps.app_meta.outputs.version_name }}\` (code \`${{ steps.app_meta.outputs.version_code }}\`)"
             echo "- **Signed with Release Keystore:** \`${{ steps.check_secrets.outputs.has_keystore }}\`"
+            echo "- **Secrets Status:** BASE64=\`${{ steps.check_secrets.outputs.status_b64 }}\`, STORE_PASS=\`${{ steps.check_secrets.outputs.status_store }}\`, ALIAS=\`${{ steps.check_secrets.outputs.status_alias }}\`, KEY_PASS=\`${{ steps.check_secrets.outputs.status_key }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
