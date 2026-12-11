@@ -77,21 +77,31 @@ jobs:
       - name: Check Release Keystore Secrets
         id: check_secrets
         env:
-          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          REL_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ALT_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          REL_STORE: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ALT_STORE: ${{ secrets.KEYSTORE_PASSWORD }}
+          TYPO_STORE: ${{ secrets.KEYSTOER_PASSWORD }}
+          REL_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ALT_ALIAS: ${{ secrets.KEY_ALIAS }}
+          REL_KEY: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          ALT_KEY: ${{ secrets.KEY_PASSWORD }}
         run: |
+          KEYSTORE_B64="${REL_B64:-$ALT_B64}"
+          STORE_PASS="${REL_STORE:-${ALT_STORE:-$TYPO_STORE}}"
+          KEY_ALIAS_VAL="${REL_ALIAS:-$ALT_ALIAS}"
+          KEY_PASS_VAL="${REL_KEY:-$ALT_KEY}"
+
           STATUS_B64=$([ -n "$KEYSTORE_B64" ] && echo "SET" || echo "MISSING")
           STATUS_STORE=$([ -n "$STORE_PASS" ] && echo "SET" || echo "MISSING")
-          STATUS_ALIAS=$([ -n "$KEY_ALIAS" ] && echo "SET" || echo "MISSING")
-          STATUS_KEY=$([ -n "$KEY_PASS" ] && echo "SET" || echo "MISSING (falls back to store pass)")
+          STATUS_ALIAS=$([ -n "$KEY_ALIAS_VAL" ] && echo "SET" || echo "MISSING")
+          STATUS_KEY=$([ -n "$KEY_PASS_VAL" ] && echo "SET" || echo "MISSING (falls back to store pass)")
           echo "status_b64=$STATUS_B64" >> "$GITHUB_OUTPUT"
           echo "status_store=$STATUS_STORE" >> "$GITHUB_OUTPUT"
           echo "status_alias=$STATUS_ALIAS" >> "$GITHUB_OUTPUT"
           echo "status_key=$STATUS_KEY" >> "$GITHUB_OUTPUT"
 
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS_VAL" ]; then
             echo "has_keystore=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
@@ -106,15 +116,24 @@ jobs:
       - name: Sign Release APK & AAB with User Keystore
         if: steps.check_secrets.outputs.has_keystore == 'true'
         env:
-          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD_RAW: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          REL_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ALT_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          REL_STORE: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ALT_STORE: ${{ secrets.KEYSTORE_PASSWORD }}
+          TYPO_STORE: ${{ secrets.KEYSTOER_PASSWORD }}
+          REL_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ALT_ALIAS: ${{ secrets.KEY_ALIAS }}
+          REL_KEY: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          ALT_KEY: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          KEYSTORE_B64="${REL_B64:-$ALT_B64}"
+          export KEYSTORE_PASSWORD="${REL_STORE:-${ALT_STORE:-$TYPO_STORE}}"
+          KEY_ALIAS_VAL="${REL_ALIAS:-$ALT_ALIAS}"
+          export KEY_PASSWORD="${REL_KEY:-${ALT_KEY:-$KEYSTORE_PASSWORD}}"
+
           KEYSTORE_PATH="$RUNNER_TEMP/release-keystore"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
-          export KEY_PASSWORD="${KEY_PASSWORD_RAW:-$KEYSTORE_PASSWORD}"
 
           mkdir -p release-output
           VER="${{ steps.app_meta.outputs.version_name }}"
@@ -135,7 +154,7 @@ jobs:
           "$APKSIGNER" sign \
             --ks "$KEYSTORE_PATH" \
             --ks-pass "env:KEYSTORE_PASSWORD" \
-            --ks-key-alias "$KEY_ALIAS" \
+            --ks-key-alias "$KEY_ALIAS_VAL" \
             --key-pass "env:KEY_PASSWORD" \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
@@ -155,7 +174,7 @@ jobs:
               -storepass:env KEYSTORE_PASSWORD \
               -keypass:env KEY_PASSWORD \
               -digestalg SHA-256 \
-              "$SIGNED_AAB" "$KEY_ALIAS"
+              "$SIGNED_AAB" "$KEY_ALIAS_VAL"
             echo "=== Verified AAB Signature ==="
             jarsigner -verify "$SIGNED_AAB"
           fi
