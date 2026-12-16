@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CanvasDimensions
 import com.example.model.Layer
 import com.example.model.LayerType
+import com.example.model.MultiColorScope
+import com.example.model.TextColorMode
 import com.example.ui.canvas.SelectionBoxGeometry
 import com.example.ui.theme.AccentGreen
 import com.example.ui.theme.BorderColor
@@ -76,8 +78,9 @@ import kotlin.math.roundToInt
 fun TextToolPanel(
     selectedLayer: Layer?,
     canvasDimensions: CanvasDimensions,
-    onAddTextLayer: (String, Long, Float, String) -> Unit,
+    onAddTextLayer: (String, Long, Float, String, TextColorMode, List<Long>, Float, List<Long>, MultiColorScope) -> Unit,
     onUpdateText: (String, Long, Float, String, Boolean, Boolean, String) -> Unit,
+    onUpdateTextColorStyle: (TextColorMode, Long, List<Long>, Float, List<Long>, MultiColorScope, Boolean) -> Unit,
     onUpdatePosition: (Float, Float) -> Unit,
     onUpdateSpacing: (Float, Float) -> Unit,
     onAddPhotoBottomBanner: ((String) -> Unit)? = null,
@@ -90,6 +93,19 @@ fun TextToolPanel(
 
     var inputText by remember(textLayer?.id) { mutableStateOf(textLayer?.text ?: "Your Text Here") }
     var textColor by remember(textLayer?.id) { mutableLongStateOf(textLayer?.textColor ?: 0xFFFFFFFFL) }
+    var colorMode by remember(textLayer?.id) { mutableStateOf(textLayer?.textColorMode ?: TextColorMode.SOLID) }
+    var gradientColors by remember(textLayer?.id) {
+        mutableStateOf(textLayer?.textGradientColors ?: listOf(0xFFFF512FL, 0xFFF09819L))
+    }
+    var gradientAngle by remember(textLayer?.id) { mutableFloatStateOf(textLayer?.textGradientAngle ?: 0f) }
+    var multiColors by remember(textLayer?.id) {
+        mutableStateOf(
+            textLayer?.textMultiColors ?: TextColorPresets.multiColorPresets.first().colors
+        )
+    }
+    var multiColorScope by remember(textLayer?.id) {
+        mutableStateOf(textLayer?.textMultiColorScope ?: MultiColorScope.WORDS)
+    }
     var fontSize by remember(textLayer?.id) { mutableFloatStateOf(textLayer?.fontSize ?: 56f) }
     var fontFamily by remember(textLayer?.id) { mutableStateOf(textLayer?.fontFamily ?: "Default") }
     var isBold by remember(textLayer?.id) { mutableStateOf(textLayer?.isBold ?: false) }
@@ -110,6 +126,25 @@ fun TextToolPanel(
         }
     }
 
+    // Keep color styling synced after Undo/Redo or external layer updates
+    LaunchedEffect(
+        textLayer?.id,
+        textLayer?.textColorMode,
+        textLayer?.textColor,
+        textLayer?.textGradientColors,
+        textLayer?.textGradientAngle,
+        textLayer?.textMultiColors,
+        textLayer?.textMultiColorScope
+    ) {
+        val layer = textLayer ?: return@LaunchedEffect
+        colorMode = layer.textColorMode
+        textColor = layer.textColor
+        gradientColors = layer.textGradientColors
+        gradientAngle = layer.textGradientAngle
+        multiColors = layer.textMultiColors
+        multiColorScope = layer.textMultiColorScope
+    }
+
     var fonts by remember { mutableStateOf(FontManager.getAllFonts(context)) }
     var fontMessage by remember { mutableStateOf<String?>(null) }
 
@@ -127,10 +162,6 @@ fun TextToolPanel(
         }
     }
 
-    val palette = listOf(
-        0xFFFFFFFFL, 0xFF000000L, 0xFF22C55EL, 0xFFEF4444L,
-        0xFF3B82F6L, 0xFFF59E0BL, 0xFFA855F7L, 0xFFEC4899L
-    )
     val symbols = listOf("✓", "✔", "☑", "✗", "★", "❤", "→", "←", "↑", "↓", "↗", "✦")
     val writingTemplates = listOf(
         "Signature" to "— Signature",
@@ -142,6 +173,20 @@ fun TextToolPanel(
     fun syncIfEditing() {
         if (textLayer != null) {
             onUpdateText(inputText, textColor, fontSize, fontFamily, isBold, isItalic, alignment)
+        }
+    }
+
+    fun syncColorStyle(recordUndo: Boolean = false) {
+        if (textLayer != null) {
+            onUpdateTextColorStyle(
+                colorMode,
+                textColor,
+                gradientColors,
+                gradientAngle,
+                multiColors,
+                multiColorScope,
+                recordUndo
+            )
         }
     }
 
@@ -227,37 +272,44 @@ fun TextToolPanel(
             }
         }
 
-        // Color swatches + Style controls
+        // Solid / Gradient / Multi-Color text styling
+        TextColorControls(
+            colorMode = colorMode,
+            solidColor = textColor,
+            gradientColors = gradientColors,
+            gradientAngle = gradientAngle,
+            multiColors = multiColors,
+            multiColorScope = multiColorScope,
+            onColorModeChange = { nextMode ->
+                colorMode = nextMode
+                syncColorStyle(recordUndo = true)
+            },
+            onSolidColorChange = { picked ->
+                textColor = picked
+                colorMode = TextColorMode.SOLID
+                syncColorStyle(recordUndo = false)
+            },
+            onGradientChange = { stops, angle ->
+                gradientColors = stops
+                gradientAngle = angle
+                colorMode = TextColorMode.GRADIENT
+                syncColorStyle(recordUndo = false)
+            },
+            onMultiColorChange = { paletteColors, scope ->
+                multiColors = paletteColors
+                multiColorScope = scope
+                colorMode = TextColorMode.MULTI_COLOR
+                syncColorStyle(recordUndo = false)
+            }
+        )
+
+        // Typography Style & Alignment controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                palette.forEach { c ->
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .border(
-                                if (textColor == c) 2.5.dp else 1.dp,
-                                if (textColor == c) SecondaryTeal else BorderColor,
-                                CircleShape
-                            )
-                            .clickable {
-                                textColor = c
-                                syncIfEditing()
-                            }
-                    )
-                }
-            }
-
+            Text("Style & Align", color = TextSecondary, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 IconButton(onClick = { isBold = !isBold; syncIfEditing() }) {
                     Icon(Icons.Default.FormatBold, contentDescription = "Bold", tint = if (isBold) SecondaryTeal else TextSecondary)
@@ -417,7 +469,19 @@ fun TextToolPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
-                onClick = { onAddTextLayer(inputText, textColor, fontSize, fontFamily) },
+                onClick = {
+                    onAddTextLayer(
+                        inputText,
+                        textColor,
+                        fontSize,
+                        fontFamily,
+                        colorMode,
+                        gradientColors,
+                        gradientAngle,
+                        multiColors,
+                        multiColorScope
+                    )
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 modifier = Modifier.weight(1f)
             ) {

@@ -8,6 +8,17 @@ enum class LayerType {
     TEXT
 }
 
+enum class TextColorMode {
+    SOLID,
+    GRADIENT,
+    MULTI_COLOR
+}
+
+enum class MultiColorScope {
+    WORDS,
+    CHARACTERS
+}
+
 data class FilterSettings(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
@@ -38,6 +49,17 @@ data class Layer(
     val isLocked: Boolean = false,
     val text: String = "",
     val textColor: Long = 0xFFFFFFFFL,
+    val textColorMode: TextColorMode = TextColorMode.SOLID,
+    val textGradientColors: List<Long> = listOf(0xFFFF512FL, 0xFFF09819L),
+    val textGradientAngle: Float = 0f,
+    val textMultiColors: List<Long> = listOf(
+        0xFFFF4D6DL,
+        0xFFFFB703L,
+        0xFF06D6A0L,
+        0xFF3A86FFL,
+        0xFF8338ECL
+    ),
+    val textMultiColorScope: MultiColorScope = MultiColorScope.WORDS,
     val fontSize: Float = 48f,
     val fontFamily: String = "Default",
     val isBold: Boolean = false,

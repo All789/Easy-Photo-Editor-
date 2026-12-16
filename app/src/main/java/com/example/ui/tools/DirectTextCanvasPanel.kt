@@ -23,10 +23,23 @@ fun DirectTextCanvasPanel(
     TextToolPanel(
         selectedLayer = selectedLayer,
         canvasDimensions = canvasDimensions,
-        onAddTextLayer = { text, color, size, font ->
+        onAddTextLayer = { text, color, size, font, _, _, _, _, _ ->
             onAddTextLayer(text, color, color, size, font, 1f)
         },
         onUpdateText = onUpdateText,
+        onUpdateTextColorStyle = { _, solid, _, _, _, _, _ ->
+            if (selectedLayer != null) {
+                onUpdateText(
+                    selectedLayer.text,
+                    solid,
+                    selectedLayer.fontSize,
+                    selectedLayer.fontFamily,
+                    selectedLayer.isBold,
+                    selectedLayer.isItalic,
+                    selectedLayer.textAlignment
+                )
+            }
+        },
         onUpdatePosition = { _, _ -> },
         onUpdateSpacing = onUpdateSpacing,
         modifier = modifier

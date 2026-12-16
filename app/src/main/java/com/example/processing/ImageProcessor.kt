@@ -7,22 +7,31 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
 import androidx.exifinterface.media.ExifInterface
 import com.example.model.CanvasDimensions
 import com.example.model.CropRect
 import com.example.model.FilterSettings
 import com.example.model.Layer
 import com.example.model.LayerType
+import com.example.model.MultiColorScope
+import com.example.model.TextColorMode
 import com.example.util.FontManager
 import java.io.InputStream
+import java.text.BreakIterator
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -339,6 +348,103 @@ object ImageProcessor {
         return outBitmap
     }
 
+    fun applyAlphaToColor(argbLong: Long, alphaScale: Float): Int {
+        val raw = argbLong.toInt()
+        val origAlpha = Color.alpha(raw)
+        val scaledAlpha = (origAlpha * alphaScale.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
+        return Color.argb(scaledAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
+    }
+
+    fun buildMultiColorSpannable(
+        text: String,
+        palette: List<Long>,
+        scope: MultiColorScope,
+        alphaScale: Float = 1f
+    ): SpannableStringBuilder {
+        val builder = SpannableStringBuilder(text)
+        val safePalette = palette.ifEmpty { listOf(0xFFFFFFFFL) }
+        val resolvedColors = safePalette.map { applyAlphaToColor(it, alphaScale) }
+
+        when (scope) {
+            MultiColorScope.WORDS -> {
+                var idx = 0
+                var colorIdx = 0
+                val n = text.length
+                while (idx < n) {
+                    while (idx < n && text[idx].isWhitespace()) idx++
+                    val start = idx
+                    while (idx < n && !text[idx].isWhitespace()) idx++
+                    if (idx > start) {
+                        builder.setSpan(
+                            ForegroundColorSpan(resolvedColors[colorIdx % resolvedColors.size]),
+                            start,
+                            idx,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        colorIdx++
+                    }
+                }
+            }
+            MultiColorScope.CHARACTERS -> {
+                val iterator = BreakIterator.getCharacterInstance()
+                iterator.setText(text)
+                var start = iterator.first()
+                var end = iterator.next()
+                var colorIdx = 0
+                while (end != BreakIterator.DONE) {
+                    val cluster = text.substring(start, end)
+                    if (cluster.any { !it.isWhitespace() }) {
+                        builder.setSpan(
+                            ForegroundColorSpan(resolvedColors[colorIdx % resolvedColors.size]),
+                            start,
+                            end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        colorIdx++
+                    }
+                    start = end
+                    end = iterator.next()
+                }
+            }
+        }
+        return builder
+    }
+
+    fun createTextGradientShader(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        colors: List<Long>,
+        angleDeg: Float,
+        alphaScale: Float = 1f
+    ): LinearGradient {
+        val safeColors = when {
+            colors.size >= 2 -> colors
+            colors.size == 1 -> listOf(colors[0], colors[0])
+            else -> listOf(0xFFFF512FL, 0xFFF09819L)
+        }.map { applyAlphaToColor(it, alphaScale) }.toIntArray()
+
+        val w = (right - left).coerceAtLeast(1f)
+        val h = (bottom - top).coerceAtLeast(1f)
+        val cx = (left + right) / 2f
+        val cy = (top + bottom) / 2f
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dx = cos(rad).toFloat()
+        val dy = sin(rad).toFloat()
+        val halfExtent = ((abs(w * dx) + abs(h * dy)) / 2f).coerceAtLeast(1f)
+
+        return LinearGradient(
+            cx - dx * halfExtent,
+            cy - dy * halfExtent,
+            cx + dx * halfExtent,
+            cy + dy * halfExtent,
+            safeColors,
+            null,
+            Shader.TileMode.CLAMP
+        )
+    }
+
     fun drawTextLayer(
         canvas: Canvas,
         layer: Layer,
@@ -348,7 +454,8 @@ object ImageProcessor {
         if (layer.text.isEmpty()) return
         val typeface = FontManager.getTypeface(context, layer.fontFamily, layer.isBold, layer.isItalic)
         val opacityMultiplier = if (applyLayerOpacity) layer.opacity else 1f
-        val combinedAlpha = (opacityMultiplier * layer.textAlpha * 255f).roundToInt().coerceIn(0, 255)
+        val effectiveAlphaScale = (opacityMultiplier * layer.textAlpha).coerceIn(0f, 1f)
+        val combinedAlpha = (effectiveAlphaScale * 255f).roundToInt().coerceIn(0, 255)
         val align = when (layer.textAlignment.lowercase()) {
             "left" -> Layout.Alignment.ALIGN_NORMAL
             "right" -> Layout.Alignment.ALIGN_OPPOSITE
@@ -385,10 +492,21 @@ object ImageProcessor {
         }
 
         val layoutWidth = layer.width.roundToInt().coerceAtLeast(16)
+        val renderSequence: CharSequence = if (layer.textColorMode == TextColorMode.MULTI_COLOR) {
+            buildMultiColorSpannable(
+                text = layer.text,
+                palette = layer.textMultiColors,
+                scope = layer.textMultiColorScope,
+                alphaScale = effectiveAlphaScale
+            )
+        } else {
+            layer.text
+        }
+
         val textLayout = StaticLayout.Builder.obtain(
-            layer.text,
+            renderSequence,
             0,
-            layer.text.length,
+            renderSequence.length,
             paint,
             layoutWidth
         )
@@ -396,15 +514,42 @@ object ImageProcessor {
             .setIncludePad(false)
             .build()
 
+        if (layer.textColorMode == TextColorMode.GRADIENT) {
+            var minLeft = Float.MAX_VALUE
+            var maxRight = 0f
+            for (line in 0 until textLayout.lineCount) {
+                minLeft = min(minLeft, textLayout.getLineLeft(line))
+                maxRight = max(maxRight, textLayout.getLineRight(line))
+            }
+            if (minLeft >= maxRight || minLeft == Float.MAX_VALUE) {
+                minLeft = 0f
+                maxRight = layoutWidth.toFloat()
+            }
+            // Keep paint alpha opaque so gradient stop alphas (already scaled) aren't double-attenuated
+            paint.alpha = 255
+            paint.shader = createTextGradientShader(
+                left = minLeft,
+                top = 0f,
+                right = maxRight,
+                bottom = textLayout.height.toFloat().coerceAtLeast(1f),
+                colors = layer.textGradientColors,
+                angleDeg = layer.textGradientAngle,
+                alphaScale = effectiveAlphaScale
+            )
+        }
+
         val dy = ((layer.height - textLayout.height) / 2f).coerceAtLeast(0f)
         canvas.save()
         canvas.translate(0f, dy)
 
         if (layer.hasOutline) {
             val strokePaint = TextPaint(paint).apply {
+                shader = null
                 style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
                 strokeWidth = layer.outlineWidth.coerceAtLeast(1f)
-                color = layer.outlineColor.toInt()
+                color = applyAlphaToColor(layer.outlineColor, effectiveAlphaScale)
                 clearShadowLayer()
             }
             val outlineLayout = StaticLayout.Builder.obtain(

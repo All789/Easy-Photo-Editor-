@@ -12,6 +12,8 @@ import com.example.model.EditorTool
 import com.example.model.FilterSettings
 import com.example.model.Layer
 import com.example.model.LayerType
+import com.example.model.MultiColorScope
+import com.example.model.TextColorMode
 import com.example.processing.BackgroundRemover
 import com.example.processing.ImageProcessor
 import com.example.repository.ProjectRepository
@@ -238,7 +240,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         text: String,
         color: Long = 0xFFFFFFFFL,
         fontSize: Float = 64f,
-        fontFamily: String = "Default"
+        fontFamily: String = "Default",
+        colorMode: TextColorMode = TextColorMode.SOLID,
+        gradientColors: List<Long> = listOf(0xFFFF512FL, 0xFFF09819L),
+        gradientAngle: Float = 0f,
+        multiColors: List<Long> = listOf(0xFFFF4D6DL, 0xFFFFB703L, 0xFF06D6A0L, 0xFF3A86FFL, 0xFF8338ECL),
+        multiColorScope: MultiColorScope = MultiColorScope.WORDS
     ) {
         if (text.isBlank()) return
         pushUndoSnapshot()
@@ -260,6 +267,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             opacity = 1f,
             text = text,
             textColor = color,
+            textColorMode = colorMode,
+            textGradientColors = if (gradientColors.size >= 2) gradientColors else listOf(color, 0xFFF09819L),
+            textGradientAngle = ((gradientAngle % 360f) + 360f) % 360f,
+            textMultiColors = if (multiColors.size >= 2) multiColors else listOf(color, 0xFFFFB703L),
+            textMultiColorScope = multiColorScope,
             fontSize = fontSize,
             fontFamily = fontFamily,
             hasBackground = false
@@ -512,6 +524,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             isBold = isBold,
                             isItalic = isItalic,
                             textAlignment = alignment
+                        )
+                    } else it
+                }
+            )
+        }
+    }
+
+    fun updateTextColorStyle(
+        layerId: String,
+        colorMode: TextColorMode,
+        solidColor: Long,
+        gradientColors: List<Long>,
+        gradientAngle: Float,
+        multiColors: List<Long>,
+        multiColorScope: MultiColorScope,
+        recordUndo: Boolean = false
+    ) {
+        if (recordUndo) pushUndoSnapshot()
+        val safeGradient = if (gradientColors.size >= 2) gradientColors else listOf(solidColor, 0xFFF09819L)
+        val safeMulti = if (multiColors.size >= 2) multiColors else listOf(solidColor, 0xFFFFB703L)
+        val normalizedAngle = ((gradientAngle % 360f) + 360f) % 360f
+        _uiState.update { state ->
+            state.copy(
+                layers = state.layers.map {
+                    if (it.id == layerId && it.type == LayerType.TEXT) {
+                        it.copy(
+                            textColor = solidColor,
+                            textColorMode = colorMode,
+                            textGradientColors = safeGradient,
+                            textGradientAngle = normalizedAngle,
+                            textMultiColors = safeMulti,
+                            textMultiColorScope = multiColorScope
                         )
                     } else it
                 }

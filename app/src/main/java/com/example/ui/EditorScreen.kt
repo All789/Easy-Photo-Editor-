@@ -563,13 +563,40 @@ fun EditorScreen(
                                 TextToolPanel(
                                     selectedLayer = uiState.selectedLayer,
                                     canvasDimensions = uiState.canvasDimensions,
-                                    onAddTextLayer = { text, color, size, font ->
-                                        viewModel.addTextLayer(text, color, size, font)
+                                    onAddTextLayer = { text, color, size, font, colorMode, gradColors, gradAngle, multiCols, multiScope ->
+                                        hasUnsavedChanges = true
+                                        viewModel.addTextLayer(
+                                            text = text,
+                                            color = color,
+                                            fontSize = size,
+                                            fontFamily = font,
+                                            colorMode = colorMode,
+                                            gradientColors = gradColors,
+                                            gradientAngle = gradAngle,
+                                            multiColors = multiCols,
+                                            multiColorScope = multiScope
+                                        )
                                     },
                                     onUpdateText = { text, color, size, font, bold, italic, align ->
+                                        hasUnsavedChanges = true
                                         uiState.selectedLayerId?.let { id ->
                                             viewModel.updateTextProperties(
                                                 id, text, color, size, font, bold, italic, align
+                                            )
+                                        }
+                                    },
+                                    onUpdateTextColorStyle = { mode, solid, gradColors, gradAngle, multiCols, multiScope, recordUndo ->
+                                        hasUnsavedChanges = true
+                                        uiState.selectedLayerId?.let { id ->
+                                            viewModel.updateTextColorStyle(
+                                                layerId = id,
+                                                colorMode = mode,
+                                                solidColor = solid,
+                                                gradientColors = gradColors,
+                                                gradientAngle = gradAngle,
+                                                multiColors = multiCols,
+                                                multiColorScope = multiScope,
+                                                recordUndo = recordUndo
                                             )
                                         }
                                     },

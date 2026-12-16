@@ -7,7 +7,9 @@ import com.example.model.CanvasDimensions
 import com.example.model.FilterSettings
 import com.example.model.Layer
 import com.example.model.LayerType
+import com.example.model.MultiColorScope
 import com.example.model.ProjectItem
+import com.example.model.TextColorMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -57,6 +59,15 @@ class ProjectRepository(private val context: Context) {
                         put("isLocked", layer.isLocked)
                         put("text", layer.text)
                         put("textColor", layer.textColor)
+                        put("textColorMode", layer.textColorMode.name)
+                        put("textGradientColors", JSONArray().apply {
+                            layer.textGradientColors.forEach { put(it) }
+                        })
+                        put("textGradientAngle", layer.textGradientAngle.toDouble())
+                        put("textMultiColors", JSONArray().apply {
+                            layer.textMultiColors.forEach { put(it) }
+                        })
+                        put("textMultiColorScope", layer.textMultiColorScope.name)
                         put("fontSize", layer.fontSize.toDouble())
                         put("fontFamily", layer.fontFamily)
                         put("isBold", layer.isBold)
@@ -175,6 +186,25 @@ class ProjectRepository(private val context: Context) {
                     val typeName = obj.optString("type", LayerType.IMAGE.name)
                     val layerType = runCatching { LayerType.valueOf(typeName) }.getOrDefault(LayerType.IMAGE)
 
+                    val colorMode = runCatching {
+                        TextColorMode.valueOf(obj.optString("textColorMode", TextColorMode.SOLID.name))
+                    }.getOrDefault(TextColorMode.SOLID)
+                    val multiScope = runCatching {
+                        MultiColorScope.valueOf(obj.optString("textMultiColorScope", MultiColorScope.WORDS.name))
+                    }.getOrDefault(MultiColorScope.WORDS)
+                    val gradArray = obj.optJSONArray("textGradientColors")
+                    val gradColors = if (gradArray != null && gradArray.length() >= 2) {
+                        List(gradArray.length()) { idx -> gradArray.optLong(idx, 0xFFFFFFFFL) }
+                    } else {
+                        listOf(0xFFFF512FL, 0xFFF09819L)
+                    }
+                    val multiArray = obj.optJSONArray("textMultiColors")
+                    val multiColors = if (multiArray != null && multiArray.length() >= 2) {
+                        List(multiArray.length()) { idx -> multiArray.optLong(idx, 0xFFFFFFFFL) }
+                    } else {
+                        listOf(0xFFFF4D6DL, 0xFFFFB703L, 0xFF06D6A0L, 0xFF3A86FFL, 0xFF8338ECL)
+                    }
+
                     layers.add(
                         Layer(
                             id = obj.optString("id"),
@@ -194,6 +224,11 @@ class ProjectRepository(private val context: Context) {
                             isLocked = obj.optBoolean("isLocked", false),
                             text = obj.optString("text", ""),
                             textColor = obj.optLong("textColor", 0xFFFFFFFFL),
+                            textColorMode = colorMode,
+                            textGradientColors = gradColors,
+                            textGradientAngle = obj.optDouble("textGradientAngle", 0.0).toFloat(),
+                            textMultiColors = multiColors,
+                            textMultiColorScope = multiScope,
                             fontSize = obj.optDouble("fontSize", 48.0).toFloat(),
                             fontFamily = obj.optString("fontFamily", "Default"),
                             isBold = obj.optBoolean("isBold", false),
