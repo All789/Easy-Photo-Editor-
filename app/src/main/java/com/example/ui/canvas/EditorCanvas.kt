@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
@@ -25,8 +24,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -38,17 +37,22 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.CanvasDimensions
 import com.example.model.CutoutSubTool
 import com.example.model.DrawStroke
@@ -60,14 +64,11 @@ import com.example.ui.theme.CheckerDark
 import com.example.ui.theme.CheckerLight
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.SecondaryTeal
-import com.example.util.FontManager
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Composable
 fun EditorCanvas(
@@ -81,10 +82,11 @@ fun EditorCanvas(
     isHandMode: Boolean,
     maintainAspectRatio: Boolean = true,
     onSelectLayer: (String?) -> Unit,
-    onUpdateLayerTransform: (String, Float, Float, Float, Float, Float) -> Unit,
+    onUpdateLayerTransform: (String, Float, Float, Float, Float, Float, Float?) -> Unit,
     onUpdateLayerRotation: (String, Float) -> Unit,
     onUpdatePan: (Float, Float, Float) -> Unit,
     onCanvasDoubleTapText: (String) -> Unit,
+    onTransformStart: (() -> Unit)? = null,
     drawStrokes: List<DrawStroke> = emptyList(),
     drawColor: Long = 0xFF22C55EL,
     drawStrokeWidth: Float = 10f,
@@ -110,6 +112,7 @@ fun EditorCanvas(
     val currentOnRotate by rememberUpdatedState(onUpdateLayerRotation)
     val currentOnUpdatePan by rememberUpdatedState(onUpdatePan)
     val currentOnDoubleTapText by rememberUpdatedState(onCanvasDoubleTapText)
+    val currentOnTransformStart by rememberUpdatedState(onTransformStart)
     val currentDrawColor by rememberUpdatedState(drawColor)
     val currentDrawWidth by rememberUpdatedState(drawStrokeWidth)
     val currentDrawAlpha by rememberUpdatedState(drawAlpha)
@@ -124,6 +127,7 @@ fun EditorCanvas(
     var showSnapCenterY by remember { mutableStateOf(false) }
     var liveAngleText by remember { mutableStateOf<String?>(null) }
     var liveSizeText by remember { mutableStateOf<String?>(null) }
+    var activeDragHandle by remember { mutableStateOf(CanvasHandle.NONE) }
     var lastTapTime by remember { mutableStateOf(0L) }
     var lastTapLayerId by remember { mutableStateOf<String?>(null) }
     var activeStrokePoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
@@ -131,6 +135,13 @@ fun EditorCanvas(
 
     val density = LocalDensity.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+
+    val cornerHitRadiusPx = with(density) { 32.dp.toPx() }
+    val edgeHitRadiusPx = with(density) { 28.dp.toPx() }
+    val rotateStemPx = with(density) { 34.dp.toPx() }
+    val handleDragSlopPx = with(density) { 1.5.dp.toPx() }
+    val bodyDragSlopPx = with(density) { 4.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -152,29 +163,40 @@ fun EditorCanvas(
         )
         val effectiveScale = baseFitScale * currentZoom
 
-        fun canvasToScreen(pt: Offset, z: Float = currentZoom, px: Float = currentPanX, py: Float = currentPanY): Offset {
-            val s = baseFitScale * z
-            val originX = (containerW - canvasW * s) / 2f + px
-            val originY = (containerH - canvasH * s) / 2f + py
+        // Always read live layout/zoom metrics inside pointerInput so opening bottom panels
+        // or zooming/panning never desynchronizes touch hitboxes from rendered handles.
+        val liveContainerW by rememberUpdatedState(containerW)
+        val liveContainerH by rememberUpdatedState(containerH)
+        val liveCanvasW by rememberUpdatedState(canvasW)
+        val liveCanvasH by rememberUpdatedState(canvasH)
+        val liveBaseFitScale by rememberUpdatedState(baseFitScale)
+
+        fun liveEffectiveScale(z: Float = currentZoom): Float {
+            return (liveBaseFitScale * z).coerceAtLeast(0.001f)
+        }
+
+        fun canvasToScreen(
+            pt: Offset,
+            z: Float = currentZoom,
+            px: Float = currentPanX,
+            py: Float = currentPanY
+        ): Offset {
+            val s = liveEffectiveScale(z)
+            val originX = (liveContainerW - liveCanvasW * s) / 2f + px
+            val originY = (liveContainerH - liveCanvasH * s) / 2f + py
             return Offset(originX + pt.x * s, originY + pt.y * s)
         }
 
-        fun screenToCanvas(pt: Offset, z: Float = currentZoom, px: Float = currentPanX, py: Float = currentPanY): Offset {
-            val s = (baseFitScale * z).coerceAtLeast(0.001f)
-            val originX = (containerW - canvasW * s) / 2f + px
-            val originY = (containerH - canvasH * s) / 2f + py
+        fun screenToCanvas(
+            pt: Offset,
+            z: Float = currentZoom,
+            px: Float = currentPanX,
+            py: Float = currentPanY
+        ): Offset {
+            val s = liveEffectiveScale(z)
+            val originX = (liveContainerW - liveCanvasW * s) / 2f + px
+            val originY = (liveContainerH - liveCanvasH * s) / 2f + py
             return Offset((pt.x - originX) / s, (pt.y - originY) / s)
-        }
-
-        fun rotatedOffset(dx: Float, dy: Float, angleDeg: Float): Offset {
-            val rad = Math.toRadians(angleDeg.toDouble())
-            val c = cos(rad).toFloat()
-            val s = sin(rad).toFloat()
-            return Offset(dx * c - dy * s, dx * s + dy * c)
-        }
-
-        fun unrotatedOffset(dx: Float, dy: Float, angleDeg: Float): Offset {
-            return rotatedOffset(dx, dy, -angleDeg)
         }
 
         fun hitTestLayer(canvasPt: Offset): Layer? {
@@ -182,68 +204,41 @@ fun EditorCanvas(
                 if (!layer.isVisible) return@firstOrNull false
                 val cx = layer.x + layer.width / 2f
                 val cy = layer.y + layer.height / 2f
-                val local = unrotatedOffset(canvasPt.x - cx, canvasPt.y - cy, layer.rotation)
+                val local = SelectionBoxGeometry.unrotatedOffset(
+                    canvasPt.x - cx,
+                    canvasPt.y - cy,
+                    layer.rotation
+                )
                 abs(local.x) <= layer.width / 2f && abs(local.y) <= layer.height / 2f
             }
         }
 
         fun hitTestSelectedHandles(screenPt: Offset, selected: Layer): CanvasHandle {
             if (selected.isLocked || !selected.isVisible) return CanvasHandle.NONE
-            val s = effectiveScale
+            val s = liveEffectiveScale()
             val cx = selected.x + selected.width / 2f
             val cy = selected.y + selected.height / 2f
             val centerScreen = canvasToScreen(Offset(cx, cy))
-            val localScreen = unrotatedOffset(
-                screenPt.x - centerScreen.x,
-                screenPt.y - centerScreen.y,
-                selected.rotation
+            return SelectionBoxGeometry.hitTestSelectionHandles(
+                screenPt = screenPt,
+                layerCenterScreen = centerScreen,
+                layerWidthScreen = selected.width * s,
+                layerHeightScreen = selected.height * s,
+                rotationDeg = selected.rotation,
+                cornerHitRadiusPx = cornerHitRadiusPx,
+                edgeHitRadiusPx = edgeHitRadiusPx,
+                rotateStemPx = rotateStemPx
             )
-
-            val halfW = (selected.width * s) / 2f
-            val halfH = (selected.height * s) / 2f
-            val hitTol = with(density) { 24.dp.toPx() }
-            val rotateStem = with(density) { 30.dp.toPx() }
-
-            // Top rotation handle
-            if (abs(localScreen.x) <= hitTol && abs(localScreen.y - (-halfH - rotateStem)) <= hitTol) {
-                return CanvasHandle.ROTATE
-            }
-            // Corners first
-            if (abs(localScreen.x - (-halfW)) <= hitTol && abs(localScreen.y - (-halfH)) <= hitTol) {
-                return CanvasHandle.TOP_LEFT
-            }
-            if (abs(localScreen.x - halfW) <= hitTol && abs(localScreen.y - (-halfH)) <= hitTol) {
-                return CanvasHandle.TOP_RIGHT
-            }
-            if (abs(localScreen.x - (-halfW)) <= hitTol && abs(localScreen.y - halfH) <= hitTol) {
-                return CanvasHandle.BOTTOM_LEFT
-            }
-            if (abs(localScreen.x - halfW) <= hitTol && abs(localScreen.y - halfH) <= hitTol) {
-                return CanvasHandle.BOTTOM_RIGHT
-            }
-            // Edges
-            if (abs(localScreen.x - (-halfW)) <= hitTol && abs(localScreen.y) <= halfH) {
-                return CanvasHandle.LEFT
-            }
-            if (abs(localScreen.x - halfW) <= hitTol && abs(localScreen.y) <= halfH) {
-                return CanvasHandle.RIGHT
-            }
-            if (abs(localScreen.y - (-halfH)) <= hitTol && abs(localScreen.x) <= halfW) {
-                return CanvasHandle.TOP
-            }
-            if (abs(localScreen.y - halfH) <= hitTol && abs(localScreen.x) <= halfW) {
-                return CanvasHandle.BOTTOM
-            }
-            if (abs(localScreen.x) <= halfW && abs(localScreen.y) <= halfH) {
-                return CanvasHandle.BODY
-            }
-            return CanvasHandle.NONE
         }
 
         fun canvasToLayerNormalized(canvasPt: Offset, layer: Layer): Pair<Float, Float> {
             val cx = layer.x + layer.width / 2f
             val cy = layer.y + layer.height / 2f
-            val local = unrotatedOffset(canvasPt.x - cx, canvasPt.y - cy, layer.rotation)
+            val local = SelectionBoxGeometry.unrotatedOffset(
+                canvasPt.x - cx,
+                canvasPt.y - cy,
+                layer.rotation
+            )
             val sx = if (layer.scaleX < 0f) -1f else 1f
             val sy = if (layer.scaleY < 0f) -1f else 1f
             val u = ((local.x * sx) / layer.width.coerceAtLeast(1f)) + 0.5f
@@ -251,15 +246,21 @@ fun EditorCanvas(
             return u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
         }
 
-        // Single gesture handler over entire canvas workspace
+        // Single low-latency gesture handler over entire canvas workspace
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(dimensions, activeTool, cutoutSubTool) {
+                .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val primaryPointerId = down.id
                         val startPt = down.position
                         var moved = false
+                        var transformSnapshotPushed = false
+                        var wasMultiTouch = false
+                        var wasSnappedX = false
+                        var wasSnappedY = false
+                        var lastSnappedAngle: Float? = null
 
                         val isCutoutInteractive = currentTool == EditorTool.BG_REMOVE &&
                             !currentIsHandMode &&
@@ -277,7 +278,6 @@ fun EditorCanvas(
                                 val canvasPts = mutableListOf(firstCanvasPt.x to firstCanvasPt.y)
                                 val normPts = mutableListOf(canvasToLayerNormalized(firstCanvasPt, targetLayer))
                                 activeCutoutStrokePoints = canvasPts.toList()
-                                var wasMultiTouch = false
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val activePointers = event.changes.filter { it.pressed }
@@ -287,8 +287,8 @@ fun EditorCanvas(
                                         val zoomChange = event.calculateZoom()
                                         val panChange = event.calculatePan()
                                         val nextZoom = (currentZoom * zoomChange).coerceIn(0.25f, 8f)
-                                        val maxPanX = containerW * 0.85f
-                                        val maxPanY = containerH * 0.85f
+                                        val maxPanX = liveContainerW * 0.85f
+                                        val maxPanY = liveContainerH * 0.85f
                                         currentOnUpdatePan(
                                             nextZoom,
                                             (currentPanX + panChange.x).coerceIn(-maxPanX, maxPanX),
@@ -297,7 +297,9 @@ fun EditorCanvas(
                                         event.changes.forEach { it.consume() }
                                         continue
                                     }
-                                    val change = event.changes.firstOrNull() ?: break
+                                    val change = event.changes.firstOrNull { it.id == primaryPointerId }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
                                     if (!change.pressed) {
                                         change.consume()
                                         if (!wasMultiTouch && normPts.isNotEmpty()) {
@@ -337,7 +339,6 @@ fun EditorCanvas(
                             val firstCanvasPt = screenToCanvas(startPt)
                             val pts = mutableListOf(firstCanvasPt.x to firstCanvasPt.y)
                             activeStrokePoints = pts.toList()
-                            var wasMultiTouch = false
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val activePointers = event.changes.filter { it.pressed }
@@ -347,8 +348,8 @@ fun EditorCanvas(
                                     val zoomChange = event.calculateZoom()
                                     val panChange = event.calculatePan()
                                     val nextZoom = (currentZoom * zoomChange).coerceIn(0.25f, 8f)
-                                    val maxPanX = containerW * 0.85f
-                                    val maxPanY = containerH * 0.85f
+                                    val maxPanX = liveContainerW * 0.85f
+                                    val maxPanY = liveContainerH * 0.85f
                                     currentOnUpdatePan(
                                         nextZoom,
                                         (currentPanX + panChange.x).coerceIn(-maxPanX, maxPanX),
@@ -357,7 +358,9 @@ fun EditorCanvas(
                                     event.changes.forEach { it.consume() }
                                     continue
                                 }
-                                val change = event.changes.firstOrNull() ?: break
+                                val change = event.changes.firstOrNull { it.id == primaryPointerId }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
                                 if (!change.pressed) {
                                     change.consume()
                                     if (!wasMultiTouch && pts.isNotEmpty()) {
@@ -398,11 +401,19 @@ fun EditorCanvas(
                             else -> null
                         }
 
-                        var activeHandle = when {
+                        val activeHandle = when {
                             currentIsHandMode -> CanvasHandle.NONE
                             initialHandle != CanvasHandle.NONE -> initialHandle
                             tappedLayer != null -> CanvasHandle.BODY
                             else -> CanvasHandle.NONE
+                        }
+
+                        val isDirectHandle = activeHandle != CanvasHandle.NONE && activeHandle != CanvasHandle.BODY
+                        if (isDirectHandle) {
+                            // Claim touch immediately so handle drags respond on the very first move frame
+                            down.consume()
+                            activeDragHandle = activeHandle
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
 
                         if (tappedLayer != null && tappedLayer.id != currentSelectedId) {
@@ -410,202 +421,190 @@ fun EditorCanvas(
                         }
 
                         val initialSnapshot = targetLayer
+                        val dragStartScale = liveEffectiveScale()
                         var lastPt = startPt
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val activePointers = event.changes.filter { it.pressed }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val activePointers = event.changes.filter { it.pressed }
 
-                            // Pinch / pan zoom gesture when 2 fingers are down
-                            if (activePointers.size >= 2) {
-                                moved = true
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                val nextZoom = (currentZoom * zoomChange).coerceIn(0.25f, 8f)
-                                val maxPanX = containerW * 0.85f
-                                val maxPanY = containerH * 0.85f
-                                val nextPanX = (currentPanX + panChange.x).coerceIn(-maxPanX, maxPanX)
-                                val nextPanY = (currentPanY + panChange.y).coerceIn(-maxPanY, maxPanY)
-                                currentOnUpdatePan(nextZoom, nextPanX, nextPanY)
-                                event.changes.forEach { it.consume() }
-                                continue
-                            }
-
-                            val change = event.changes.firstOrNull() ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                showSnapCenterX = false
-                                showSnapCenterY = false
-                                liveAngleText = null
-                                liveSizeText = null
-
-                                if (!moved && !currentIsHandMode) {
-                                    // Pure tap handling — never clears/disappears underlying page!
-                                    val hit = hitTestLayer(screenToCanvas(change.position))
-                                    if (hit != null) {
-                                        currentOnSelectLayer(hit.id)
-                                        val now = System.currentTimeMillis()
-                                        if (hit.type == LayerType.TEXT &&
-                                            lastTapLayerId == hit.id &&
-                                            now - lastTapTime < 350L
-                                        ) {
-                                            currentOnDoubleTapText(hit.id)
-                                        }
-                                        lastTapTime = now
-                                        lastTapLayerId = hit.id
-                                    }
-                                    // Note: intentionally keep canvas and current layers intact on background tap
+                                // Pinch / pan zoom gesture when 2+ fingers are down
+                                if (activePointers.size >= 2) {
+                                    moved = true
+                                    wasMultiTouch = true
+                                    activeDragHandle = CanvasHandle.NONE
+                                    liveAngleText = null
+                                    liveSizeText = null
+                                    showSnapCenterX = false
+                                    showSnapCenterY = false
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val nextZoom = (currentZoom * zoomChange).coerceIn(0.25f, 8f)
+                                    val maxPanX = liveContainerW * 0.85f
+                                    val maxPanY = liveContainerH * 0.85f
+                                    val nextPanX = (currentPanX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                    val nextPanY = (currentPanY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                    currentOnUpdatePan(nextZoom, nextPanX, nextPanY)
+                                    event.changes.forEach { it.consume() }
+                                    continue
                                 }
-                                break
-                            }
 
-                            val curPt = change.position
-                            val dragDelta = curPt - lastPt
-                            if (!moved && hypot(curPt.x - startPt.x, curPt.y - startPt.y) > 4f) {
-                                moved = true
-                            }
+                                val change = event.changes.firstOrNull { it.id == primaryPointerId }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
 
-                            if (moved) {
-                                change.consume()
-                                if (currentIsHandMode || activeHandle == CanvasHandle.NONE) {
-                                    val maxPanX = containerW * 0.85f
-                                    val maxPanY = containerH * 0.85f
-                                    currentOnUpdatePan(
-                                        currentZoom,
-                                        (currentPanX + dragDelta.x).coerceIn(-maxPanX, maxPanX),
-                                        (currentPanY + dragDelta.y).coerceIn(-maxPanY, maxPanY)
-                                    )
-                                } else if (initialSnapshot != null && !initialSnapshot.isLocked) {
-                                    val totalCanvasDx = (curPt.x - startPt.x) / effectiveScale
-                                    val totalCanvasDy = (curPt.y - startPt.y) / effectiveScale
-                                    val localDelta = unrotatedOffset(totalCanvasDx, totalCanvasDy, initialSnapshot.rotation)
-
-                                    when (activeHandle) {
-                                        CanvasHandle.BODY -> {
-                                            var newX = initialSnapshot.x + totalCanvasDx
-                                            var newY = initialSnapshot.y + totalCanvasDy
-                                            val snapThresh = 10f / effectiveScale
-                                            val layerCenterX = newX + initialSnapshot.width / 2f
-                                            val layerCenterY = newY + initialSnapshot.height / 2f
-                                            val canvasCenterX = canvasW / 2f
-                                            val canvasCenterY = canvasH / 2f
-                                            showSnapCenterX = abs(layerCenterX - canvasCenterX) < snapThresh
-                                            showSnapCenterY = abs(layerCenterY - canvasCenterY) < snapThresh
-                                            if (showSnapCenterX) newX = canvasCenterX - initialSnapshot.width / 2f
-                                            if (showSnapCenterY) newY = canvasCenterY - initialSnapshot.height / 2f
-                                            currentOnTransform(
-                                                initialSnapshot.id,
-                                                newX,
-                                                newY,
-                                                initialSnapshot.width,
-                                                initialSnapshot.height,
-                                                initialSnapshot.rotation
-                                            )
-                                        }
-                                        CanvasHandle.ROTATE -> {
-                                            val cx = initialSnapshot.x + initialSnapshot.width / 2f
-                                            val cy = initialSnapshot.y + initialSnapshot.height / 2f
-                                            val centerScreen = canvasToScreen(Offset(cx, cy))
-                                            val rad = atan2(
-                                                curPt.y - centerScreen.y,
-                                                curPt.x - centerScreen.x
-                                            )
-                                            val rawDeg = (((Math.toDegrees(rad.toDouble()) + 90.0).toFloat() % 360f) + 360f) % 360f
-                                            val snapDeg = ((rawDeg / 45f).roundToInt() * 45f % 360f + 360f) % 360f
-                                            val finalDeg = if (abs(rawDeg - snapDeg) < 3.5f) snapDeg else rawDeg
-                                            liveAngleText = "${finalDeg.roundToInt()}°"
-                                            currentOnRotate(initialSnapshot.id, finalDeg)
-                                        }
-                                        CanvasHandle.LEFT,
-                                        CanvasHandle.RIGHT,
-                                        CanvasHandle.TOP,
-                                        CanvasHandle.BOTTOM -> {
-                                            // Edge handles always resize Width or Height independently (thinner/wider/taller/shorter)
-                                            var w = initialSnapshot.width
-                                            var h = initialSnapshot.height
-                                            var cx = initialSnapshot.x + w / 2f
-                                            var cy = initialSnapshot.y + h / 2f
-                                            when (activeHandle) {
-                                                CanvasHandle.RIGHT -> {
-                                                    val newW = (w + localDelta.x).coerceAtLeast(24f)
-                                                    val shift = rotatedOffset((newW - w) / 2f, 0f, initialSnapshot.rotation)
-                                                    w = newW
-                                                    cx += shift.x
-                                                    cy += shift.y
-                                                }
-                                                CanvasHandle.LEFT -> {
-                                                    val newW = (w - localDelta.x).coerceAtLeast(24f)
-                                                    val shift = rotatedOffset(-(newW - w) / 2f, 0f, initialSnapshot.rotation)
-                                                    w = newW
-                                                    cx += shift.x
-                                                    cy += shift.y
-                                                }
-                                                CanvasHandle.BOTTOM -> {
-                                                    val newH = (h + localDelta.y).coerceAtLeast(24f)
-                                                    val shift = rotatedOffset(0f, (newH - h) / 2f, initialSnapshot.rotation)
-                                                    h = newH
-                                                    cx += shift.x
-                                                    cy += shift.y
-                                                }
-                                                CanvasHandle.TOP -> {
-                                                    val newH = (h - localDelta.y).coerceAtLeast(24f)
-                                                    val shift = rotatedOffset(0f, -(newH - h) / 2f, initialSnapshot.rotation)
-                                                    h = newH
-                                                    cx += shift.x
-                                                    cy += shift.y
-                                                }
-                                                else -> Unit
+                                if (!change.pressed) {
+                                    change.consume()
+                                    if (!moved && !wasMultiTouch && !currentIsHandMode) {
+                                        // Pure tap handling — never clears/disappears underlying page
+                                        val hit = hitTestLayer(screenToCanvas(change.position))
+                                        if (hit != null) {
+                                            currentOnSelectLayer(hit.id)
+                                            val now = System.currentTimeMillis()
+                                            if (hit.type == LayerType.TEXT &&
+                                                lastTapLayerId == hit.id &&
+                                                now - lastTapTime < 350L
+                                            ) {
+                                                currentOnDoubleTapText(hit.id)
                                             }
-                                            liveSizeText = "${w.roundToInt()} × ${h.roundToInt()} px"
-                                            currentOnTransform(
-                                                initialSnapshot.id,
-                                                cx - w / 2f,
-                                                cy - h / 2f,
-                                                w,
-                                                h,
-                                                initialSnapshot.rotation
-                                            )
+                                            lastTapTime = now
+                                            lastTapLayerId = hit.id
                                         }
-                                        CanvasHandle.TOP_LEFT,
-                                        CanvasHandle.TOP_RIGHT,
-                                        CanvasHandle.BOTTOM_LEFT,
-                                        CanvasHandle.BOTTOM_RIGHT -> {
-                                            val signX = if (activeHandle == CanvasHandle.TOP_RIGHT || activeHandle == CanvasHandle.BOTTOM_RIGHT) 1f else -1f
-                                            val signY = if (activeHandle == CanvasHandle.BOTTOM_LEFT || activeHandle == CanvasHandle.BOTTOM_RIGHT) 1f else -1f
+                                    }
+                                    break
+                                }
 
-                                            var newW = (initialSnapshot.width + signX * localDelta.x).coerceAtLeast(24f)
-                                            var newH = (initialSnapshot.height + signY * localDelta.y).coerceAtLeast(24f)
+                                // Do not resume single-finger handle dragging after a multi-touch pinch
+                                if (wasMultiTouch) {
+                                    change.consume()
+                                    continue
+                                }
 
-                                            if (currentMaintainAspect) {
-                                                val initRatio = (initialSnapshot.width / initialSnapshot.height.coerceAtLeast(1f))
-                                                val scaleW = newW / initialSnapshot.width.coerceAtLeast(1f)
-                                                val scaleH = newH / initialSnapshot.height.coerceAtLeast(1f)
-                                                val uniScale = if (abs(scaleW - 1f) >= abs(scaleH - 1f)) scaleW else scaleH
-                                                newW = (initialSnapshot.width * uniScale).coerceAtLeast(24f)
-                                                newH = (newW / initRatio).coerceAtLeast(24f)
+                                val curPt = change.position
+                                val dragDelta = curPt - lastPt
+                                val slop = if (isDirectHandle) handleDragSlopPx else bodyDragSlopPx
+                                if (!moved && hypot(curPt.x - startPt.x, curPt.y - startPt.y) >= slop) {
+                                    moved = true
+                                }
+
+                                if (moved) {
+                                    change.consume()
+                                    if (currentIsHandMode || activeHandle == CanvasHandle.NONE) {
+                                        val maxPanX = liveContainerW * 0.85f
+                                        val maxPanY = liveContainerH * 0.85f
+                                        currentOnUpdatePan(
+                                            currentZoom,
+                                            (currentPanX + dragDelta.x).coerceIn(-maxPanX, maxPanX),
+                                            (currentPanY + dragDelta.y).coerceIn(-maxPanY, maxPanY)
+                                        )
+                                    } else if (initialSnapshot != null && !initialSnapshot.isLocked) {
+                                        if (!transformSnapshotPushed) {
+                                            transformSnapshotPushed = true
+                                            currentOnTransformStart?.invoke()
+                                        }
+
+                                        val totalCanvasDx = (curPt.x - startPt.x) / dragStartScale
+                                        val totalCanvasDy = (curPt.y - startPt.y) / dragStartScale
+                                        val localDelta = SelectionBoxGeometry.unrotatedOffset(
+                                            totalCanvasDx,
+                                            totalCanvasDy,
+                                            initialSnapshot.rotation
+                                        )
+
+                                        when (activeHandle) {
+                                            CanvasHandle.BODY -> {
+                                                var newX = initialSnapshot.x + totalCanvasDx
+                                                var newY = initialSnapshot.y + totalCanvasDy
+                                                val snapThresh = 10f / dragStartScale
+                                                val layerCenterX = newX + initialSnapshot.width / 2f
+                                                val layerCenterY = newY + initialSnapshot.height / 2f
+                                                val canvasCenterX = liveCanvasW / 2f
+                                                val canvasCenterY = liveCanvasH / 2f
+                                                val snapX = abs(layerCenterX - canvasCenterX) < snapThresh
+                                                val snapY = abs(layerCenterY - canvasCenterY) < snapThresh
+                                                if ((snapX && !wasSnappedX) || (snapY && !wasSnappedY)) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                wasSnappedX = snapX
+                                                wasSnappedY = snapY
+                                                showSnapCenterX = snapX
+                                                showSnapCenterY = snapY
+                                                if (snapX) newX = canvasCenterX - initialSnapshot.width / 2f
+                                                if (snapY) newY = canvasCenterY - initialSnapshot.height / 2f
+                                                currentOnTransform(
+                                                    initialSnapshot.id,
+                                                    newX,
+                                                    newY,
+                                                    initialSnapshot.width,
+                                                    initialSnapshot.height,
+                                                    initialSnapshot.rotation,
+                                                    null
+                                                )
                                             }
-
-                                            val localShiftX = signX * (newW - initialSnapshot.width) / 2f
-                                            val localShiftY = signY * (newH - initialSnapshot.height) / 2f
-                                            val shift = rotatedOffset(localShiftX, localShiftY, initialSnapshot.rotation)
-                                            val cx = initialSnapshot.x + initialSnapshot.width / 2f + shift.x
-                                            val cy = initialSnapshot.y + initialSnapshot.height / 2f + shift.y
-
-                                            liveSizeText = "${newW.roundToInt()} × ${newH.roundToInt()} px"
-                                            currentOnTransform(
-                                                initialSnapshot.id,
-                                                cx - newW / 2f,
-                                                cy - newH / 2f,
-                                                newW,
-                                                newH,
-                                                initialSnapshot.rotation
-                                            )
+                                            CanvasHandle.ROTATE -> {
+                                                val cx = initialSnapshot.x + initialSnapshot.width / 2f
+                                                val cy = initialSnapshot.y + initialSnapshot.height / 2f
+                                                val centerScreen = canvasToScreen(Offset(cx, cy))
+                                                val rad = atan2(
+                                                    curPt.y - centerScreen.y,
+                                                    curPt.x - centerScreen.x
+                                                )
+                                                val rawDeg = (((Math.toDegrees(rad.toDouble()) + 90.0).toFloat() % 360f) + 360f) % 360f
+                                                val snapDeg = ((rawDeg / 45f).roundToInt() * 45f % 360f + 360f) % 360f
+                                                val snapped = abs(rawDeg - snapDeg) < 3.5f
+                                                val finalDeg = if (snapped) snapDeg else rawDeg
+                                                if (snapped && lastSnappedAngle != snapDeg) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    lastSnappedAngle = snapDeg
+                                                } else if (!snapped) {
+                                                    lastSnappedAngle = null
+                                                }
+                                                liveAngleText = "${finalDeg.roundToInt()}°"
+                                                currentOnRotate(initialSnapshot.id, finalDeg)
+                                            }
+                                            CanvasHandle.LEFT,
+                                            CanvasHandle.RIGHT,
+                                            CanvasHandle.TOP,
+                                            CanvasHandle.BOTTOM,
+                                            CanvasHandle.TOP_LEFT,
+                                            CanvasHandle.TOP_RIGHT,
+                                            CanvasHandle.BOTTOM_LEFT,
+                                            CanvasHandle.BOTTOM_RIGHT -> {
+                                                val result = SelectionBoxGeometry.calculateResizedLayerTransform(
+                                                    initial = initialSnapshot,
+                                                    handle = activeHandle,
+                                                    localDeltaX = localDelta.x,
+                                                    localDeltaY = localDelta.y,
+                                                    maintainAspectRatio = currentMaintainAspect
+                                                )
+                                                liveSizeText = if (initialSnapshot.type == LayerType.TEXT) {
+                                                    "${result.width.roundToInt()} × ${result.height.roundToInt()} px  •  ${result.fontSize.roundToInt()} sp"
+                                                } else {
+                                                    "${result.width.roundToInt()} × ${result.height.roundToInt()} px"
+                                                }
+                                                currentOnTransform(
+                                                    initialSnapshot.id,
+                                                    result.x,
+                                                    result.y,
+                                                    result.width,
+                                                    result.height,
+                                                    initialSnapshot.rotation,
+                                                    if (initialSnapshot.type == LayerType.TEXT) result.fontSize else null
+                                                )
+                                            }
+                                            else -> Unit
                                         }
-                                        else -> Unit
                                     }
                                 }
+                                lastPt = curPt
                             }
-                            lastPt = curPt
+                        } finally {
+                            showSnapCenterX = false
+                            showSnapCenterY = false
+                            liveAngleText = null
+                            liveSizeText = null
+                            activeDragHandle = CanvasHandle.NONE
                         }
                     }
                 }
@@ -693,58 +692,22 @@ fun EditorCanvas(
                                 }
                             }
                             LayerType.TEXT -> {
-                                // Box-free text rendering unless layer.hasBackground == true
-                                val textModifier = Modifier
-                                    .fillMaxSize()
-                                    .let { m ->
-                                        if (layer.hasBackground) {
-                                            m.background(
-                                                Color(layer.backgroundColor),
-                                                RoundedCornerShape(layer.backgroundCornerRadius.dp)
-                                            )
-                                        } else m
+                                // Native Compose Canvas + StaticLayout rendering:
+                                // Zero AndroidView layout jitter during live handle resizing and
+                                // 100% WYSIWYG parity with exported PNG/JPEG output.
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawIntoCanvas { composeCanvas ->
+                                        val native = composeCanvas.nativeCanvas
+                                        native.save()
+                                        native.scale(effectiveScale, effectiveScale)
+                                        ImageProcessor.drawTextLayer(
+                                            canvas = native,
+                                            layer = layer,
+                                            context = context,
+                                            applyLayerOpacity = false
+                                        )
+                                        native.restore()
                                     }
-                                    .alpha(layer.textAlpha)
-
-                                Box(modifier = textModifier, contentAlignment = Alignment.Center) {
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            android.widget.TextView(ctx).apply {
-                                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                            }
-                                        },
-                                        update = { tv ->
-                                            tv.text = layer.text
-                                            tv.setTextColor(layer.textColor.toInt())
-                                            tv.setTextSize(
-                                                android.util.TypedValue.COMPLEX_UNIT_PX,
-                                                (layer.fontSize * effectiveScale).coerceAtLeast(8f)
-                                            )
-                                            tv.typeface = FontManager.getTypeface(
-                                                context,
-                                                layer.fontFamily,
-                                                layer.isBold,
-                                                layer.isItalic
-                                            )
-                                            tv.letterSpacing = layer.letterSpacing / 20f
-                                            tv.gravity = when (layer.textAlignment.lowercase()) {
-                                                "left" -> android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                                                "right" -> android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
-                                                else -> android.view.Gravity.CENTER
-                                            }
-                                            if (layer.hasShadow) {
-                                                tv.setShadowLayer(
-                                                    layer.shadowRadius.coerceAtLeast(0.5f),
-                                                    layer.shadowOffsetX,
-                                                    layer.shadowOffsetY,
-                                                    layer.shadowColor.toInt()
-                                                )
-                                            } else {
-                                                tv.setShadowLayer(0f, 0f, 0f, android.graphics.Color.TRANSPARENT)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
                                 }
                             }
                         }
@@ -909,7 +872,7 @@ fun EditorCanvas(
                     val rot = selected.rotation
 
                     fun toWorld(lx: Float, ly: Float): Offset {
-                        val o = rotatedOffset(lx, ly, rot)
+                        val o = SelectionBoxGeometry.rotatedOffset(lx, ly, rot)
                         return Offset(cx + o.x, cy + o.y)
                     }
 
@@ -921,9 +884,16 @@ fun EditorCanvas(
                     val bMid = toWorld(0f, halfH)
                     val lMid = toWorld(-halfW, 0f)
                     val rMid = toWorld(halfW, 0f)
-                    val rotHandle = toWorld(0f, -halfH - 30.dp.toPx())
+                    val rotHandle = toWorld(0f, -halfH - rotateStemPx)
 
+                    // Subtle dark shadow + crisp PrimaryBlue selection frame
                     val outlineStroke = 1.8.dp.toPx()
+                    val shadowStroke = 3.2.dp.toPx()
+                    val frameShadow = Color.Black.copy(alpha = 0.4f)
+                    drawLine(frameShadow, tl, tr, shadowStroke)
+                    drawLine(frameShadow, tr, br, shadowStroke)
+                    drawLine(frameShadow, br, bl, shadowStroke)
+                    drawLine(frameShadow, bl, tl, shadowStroke)
                     drawLine(PrimaryBlue, tl, tr, outlineStroke)
                     drawLine(PrimaryBlue, tr, br, outlineStroke)
                     drawLine(PrimaryBlue, br, bl, outlineStroke)
@@ -931,33 +901,80 @@ fun EditorCanvas(
 
                     if (!selected.isLocked) {
                         // Rotation stem & knob
-                        drawLine(SecondaryTeal, tMid, rotHandle, 1.5.dp.toPx())
-                        drawCircle(SecondaryTeal, radius = 8.dp.toPx(), center = rotHandle)
-                        drawCircle(Color.White, radius = 4.dp.toPx(), center = rotHandle)
+                        val rotActive = activeDragHandle == CanvasHandle.ROTATE
+                        drawLine(SecondaryTeal, tMid, rotHandle, 1.8.dp.toPx())
+                        if (rotActive) {
+                            drawCircle(SecondaryTeal.copy(alpha = 0.30f), radius = 16.dp.toPx(), center = rotHandle)
+                        }
+                        drawCircle(Color.Black.copy(alpha = 0.35f), radius = (if (rotActive) 11.dp else 9.5.dp).toPx(), center = rotHandle)
+                        drawCircle(SecondaryTeal, radius = (if (rotActive) 10.dp else 8.5.dp).toPx(), center = rotHandle)
+                        drawCircle(Color.White, radius = (if (rotActive) 5.dp else 4.dp).toPx(), center = rotHandle)
 
-                        // Corner & edge resize handles
-                        val handleRadius = 5.5.dp.toPx()
-                        listOf(tl, tr, br, bl).forEach { pt ->
-                            drawCircle(PrimaryBlue, radius = handleRadius + 1.5.dp.toPx(), center = pt)
-                            drawCircle(Color.White, radius = handleRadius, center = pt)
+                        // Corner resize handles (enlarged visual touch affordance + active drag halo)
+                        val corners = listOf(
+                            CanvasHandle.TOP_LEFT to tl,
+                            CanvasHandle.TOP_RIGHT to tr,
+                            CanvasHandle.BOTTOM_RIGHT to br,
+                            CanvasHandle.BOTTOM_LEFT to bl
+                        )
+                        corners.forEach { (handle, pt) ->
+                            val isActive = activeDragHandle == handle
+                            val innerR = (if (isActive) 8.5.dp else 6.8.dp).toPx()
+                            val outerR = innerR + 2.dp.toPx()
+                            if (isActive) {
+                                drawCircle(PrimaryBlue.copy(alpha = 0.28f), radius = 16.dp.toPx(), center = pt)
+                            }
+                            drawCircle(Color.Black.copy(alpha = 0.35f), radius = outerR + 1.dp.toPx(), center = pt)
+                            drawCircle(if (isActive) SecondaryTeal else PrimaryBlue, radius = outerR, center = pt)
+                            drawCircle(Color.White, radius = innerR, center = pt)
                         }
-                        listOf(tMid, bMid, lMid, rMid).forEach { pt ->
-                            drawCircle(SecondaryTeal, radius = 4.5.dp.toPx(), center = pt)
-                            drawCircle(Color.White, radius = 2.5.dp.toPx(), center = pt)
-                        }
+
+                        // Edge pill handles (horizontal pills on top/bottom, vertical pills on left/right)
+                        val pillLongH = (halfW * 0.45f).coerceIn(8.dp.toPx(), 18.dp.toPx())
+                        val pillLongV = (halfH * 0.45f).coerceIn(8.dp.toPx(), 18.dp.toPx())
+                        val pillShort = 5.5.dp.toPx()
+
+                        drawEdgePillHandle(
+                            center = tMid,
+                            widthPx = pillLongH,
+                            heightPx = pillShort,
+                            rotationDeg = rot,
+                            isActive = activeDragHandle == CanvasHandle.TOP
+                        )
+                        drawEdgePillHandle(
+                            center = bMid,
+                            widthPx = pillLongH,
+                            heightPx = pillShort,
+                            rotationDeg = rot,
+                            isActive = activeDragHandle == CanvasHandle.BOTTOM
+                        )
+                        drawEdgePillHandle(
+                            center = lMid,
+                            widthPx = pillShort,
+                            heightPx = pillLongV,
+                            rotationDeg = rot,
+                            isActive = activeDragHandle == CanvasHandle.LEFT
+                        )
+                        drawEdgePillHandle(
+                            center = rMid,
+                            widthPx = pillShort,
+                            heightPx = pillLongV,
+                            rotationDeg = rot,
+                            isActive = activeDragHandle == CanvasHandle.RIGHT
+                        )
                     }
                 }
             }
 
-            // Live rotation/size feedback badge during drag
+            // Live rotation / size / text font-size feedback badge during drag
             val badgeText = liveAngleText ?: liveSizeText
             if (badgeText != null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp)
-                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(10.dp))
-                        .border(1.dp, SecondaryTeal.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.80f), RoundedCornerShape(10.dp))
+                        .border(1.dp, SecondaryTeal.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -969,5 +986,47 @@ fun EditorCanvas(
                 }
             }
         }
+    }
+}
+
+private fun DrawScope.drawEdgePillHandle(
+    center: Offset,
+    widthPx: Float,
+    heightPx: Float,
+    rotationDeg: Float,
+    isActive: Boolean
+) {
+    val scale = if (isActive) 1.25f else 1f
+    val w = widthPx * scale
+    val h = heightPx * scale
+    val cornerR = min(w, h) / 2f
+    val borderColor = if (isActive) PrimaryBlue else SecondaryTeal
+
+    rotate(degrees = rotationDeg, pivot = center) {
+        if (isActive) {
+            drawCircle(
+                color = SecondaryTeal.copy(alpha = 0.28f),
+                radius = maxOf(w, h) * 0.85f,
+                center = center
+            )
+        }
+        drawRoundRect(
+            color = Color.Black.copy(alpha = 0.35f),
+            topLeft = Offset(center.x - w / 2f - 1.5.dp.toPx(), center.y - h / 2f - 1.5.dp.toPx()),
+            size = Size(w + 3.dp.toPx(), h + 3.dp.toPx()),
+            cornerRadius = CornerRadius(cornerR + 1.5.dp.toPx())
+        )
+        drawRoundRect(
+            color = borderColor,
+            topLeft = Offset(center.x - w / 2f - 1.dp.toPx(), center.y - h / 2f - 1.dp.toPx()),
+            size = Size(w + 2.dp.toPx(), h + 2.dp.toPx()),
+            cornerRadius = CornerRadius(cornerR + 1.dp.toPx())
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(center.x - w / 2f, center.y - h / 2f),
+            size = Size(w, h),
+            cornerRadius = CornerRadius(cornerR)
+        )
     }
 }

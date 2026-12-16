@@ -308,7 +308,8 @@ fun EditorViewModel.addPhotoBottomBannerWithName(text: String) {
                 y = textY,
                 width = added.width,
                 height = (imageLayer.height * 0.16f).coerceAtLeast(48f),
-                rotation = 0f
+                rotation = 0f,
+                fontSize = added.fontSize
             )
         }
     }

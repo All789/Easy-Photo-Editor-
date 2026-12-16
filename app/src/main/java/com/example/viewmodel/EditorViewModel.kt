@@ -15,6 +15,7 @@ import com.example.model.LayerType
 import com.example.processing.BackgroundRemover
 import com.example.processing.ImageProcessor
 import com.example.repository.ProjectRepository
+import com.example.ui.canvas.SelectionBoxGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -383,18 +384,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         y: Float,
         width: Float,
         height: Float,
-        rotation: Float
+        rotation: Float,
+        fontSize: Float? = null
     ) {
         _uiState.update { state ->
             state.copy(
                 layers = state.layers.map {
                     if (it.id == layerId && !it.isLocked) {
+                        val safeW = width.coerceAtLeast(16f)
+                        val safeH = height.coerceAtLeast(16f)
+                        val resolvedFontSize = if (it.type == LayerType.TEXT) {
+                            when {
+                                fontSize != null -> fontSize.coerceIn(
+                                    SelectionBoxGeometry.MIN_TEXT_FONT_SIZE,
+                                    SelectionBoxGeometry.MAX_TEXT_FONT_SIZE
+                                )
+                                else -> SelectionBoxGeometry.scaleFontSizeForDimensionChange(
+                                    currentFontSize = it.fontSize,
+                                    oldWidth = it.width,
+                                    oldHeight = it.height,
+                                    newWidth = safeW,
+                                    newHeight = safeH
+                                )
+                            }
+                        } else {
+                            it.fontSize
+                        }
                         it.copy(
                             x = x,
                             y = y,
-                            width = width.coerceAtLeast(16f),
-                            height = height.coerceAtLeast(16f),
-                            rotation = ((rotation % 360f) + 360f) % 360f
+                            width = safeW,
+                            height = safeH,
+                            rotation = ((rotation % 360f) + 360f) % 360f,
+                            fontSize = resolvedFontSize
                         )
                     } else it
                 }
@@ -451,7 +473,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             text = text,
                             name = text.take(18).ifBlank { it.name },
                             textColor = color,
-                            fontSize = fontSize.coerceIn(10f, 300f),
+                            fontSize = fontSize.coerceIn(
+                                SelectionBoxGeometry.MIN_TEXT_FONT_SIZE,
+                                SelectionBoxGeometry.MAX_TEXT_FONT_SIZE
+                            ),
                             fontFamily = fontFamily,
                             opacity = opacity.coerceIn(0f, 1f)
                         )
@@ -479,7 +504,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             text = text,
                             name = text.take(18).ifBlank { it.name },
                             textColor = color,
-                            fontSize = fontSize.coerceIn(10f, 300f),
+                            fontSize = fontSize.coerceIn(
+                                SelectionBoxGeometry.MIN_TEXT_FONT_SIZE,
+                                SelectionBoxGeometry.MAX_TEXT_FONT_SIZE
+                            ),
                             fontFamily = fontFamily,
                             isBold = isBold,
                             isItalic = isItalic,

@@ -4,6 +4,7 @@
 build/
 app/build/
 .build-outputs/
+release-output/
 captures/
 
 # Local environment / IDE

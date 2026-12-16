@@ -721,9 +721,10 @@ fun EditorScreen(
                     isHandMode = isHandMode || uiState.activeTool == EditorTool.HAND,
                     maintainAspectRatio = transformMaintainAspectRatio,
                     onSelectLayer = { viewModel.selectLayer(it) },
-                    onUpdateLayerTransform = { id, x, y, w, h, rot ->
+                    onTransformStart = { viewModel.pushUndoSnapshot() },
+                    onUpdateLayerTransform = { id, x, y, w, h, rot, fontSize ->
                         hasUnsavedChanges = true
-                        viewModel.updateLayerTransform(id, x, y, w, h, rot)
+                        viewModel.updateLayerTransform(id, x, y, w, h, rot, fontSize)
                     },
                     onUpdateLayerRotation = { id, rot ->
                         hasUnsavedChanges = true

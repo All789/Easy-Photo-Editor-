@@ -339,10 +339,16 @@ object ImageProcessor {
         return outBitmap
     }
 
-    private fun drawTextLayer(canvas: Canvas, layer: Layer, context: Context?) {
+    fun drawTextLayer(
+        canvas: Canvas,
+        layer: Layer,
+        context: Context?,
+        applyLayerOpacity: Boolean = true
+    ) {
         if (layer.text.isEmpty()) return
         val typeface = FontManager.getTypeface(context, layer.fontFamily, layer.isBold, layer.isItalic)
-        val combinedAlpha = (layer.opacity * layer.textAlpha * 255f).roundToInt().coerceIn(0, 255)
+        val opacityMultiplier = if (applyLayerOpacity) layer.opacity else 1f
+        val combinedAlpha = (opacityMultiplier * layer.textAlpha * 255f).roundToInt().coerceIn(0, 255)
         val align = when (layer.textAlignment.lowercase()) {
             "left" -> Layout.Alignment.ALIGN_NORMAL
             "right" -> Layout.Alignment.ALIGN_OPPOSITE

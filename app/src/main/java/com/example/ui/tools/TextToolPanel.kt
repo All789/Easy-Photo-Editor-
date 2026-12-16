@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CanvasDimensions
 import com.example.model.Layer
 import com.example.model.LayerType
+import com.example.ui.canvas.SelectionBoxGeometry
 import com.example.ui.theme.AccentGreen
 import com.example.ui.theme.BorderColor
 import com.example.ui.theme.DarkSurfaceVariant
@@ -99,6 +101,14 @@ fun TextToolPanel(
     var hasOutline by remember(textLayer?.id) { mutableStateOf(textLayer?.hasOutline ?: false) }
     var hasBackground by remember(textLayer?.id) { mutableStateOf(textLayer?.hasBackground ?: false) }
     var bgColor by remember(textLayer?.id) { mutableLongStateOf(textLayer?.backgroundColor ?: 0xAA000000L) }
+
+    // Keep slider synced whenever canvas selection box resizing auto-scales the text layer's font size
+    LaunchedEffect(textLayer?.id, textLayer?.fontSize) {
+        val externalSize = textLayer?.fontSize ?: return@LaunchedEffect
+        if (kotlin.math.abs(fontSize - externalSize) > 0.25f) {
+            fontSize = externalSize
+        }
+    }
 
     var fonts by remember { mutableStateOf(FontManager.getAllFonts(context)) }
     var fontMessage by remember { mutableStateOf<String?>(null) }
@@ -313,12 +323,16 @@ fun TextToolPanel(
                 Text("${fontSize.roundToInt()} sp", color = SecondaryTeal, fontSize = 12.sp)
             }
             Slider(
-                value = fontSize,
+                value = fontSize.coerceIn(
+                    SelectionBoxGeometry.MIN_TEXT_FONT_SIZE,
+                    SelectionBoxGeometry.MAX_TEXT_FONT_SIZE
+                ),
                 onValueChange = {
                     fontSize = it
                     syncIfEditing()
                 },
-                valueRange = 14f..220f,
+                valueRange = SelectionBoxGeometry.MIN_TEXT_FONT_SIZE..SelectionBoxGeometry.MAX_TEXT_FONT_SIZE,
+                modifier = Modifier.testTag("text_font_size_slider"),
                 colors = SliderDefaults.colors(thumbColor = PrimaryBlue, activeTrackColor = PrimaryBlue)
             )
         }
