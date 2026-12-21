@@ -58,15 +58,17 @@ jobs:
             fi
           fi
 
-      - name: Extract app version info
+      - name: Extract app version & AdMob info
         id: app_meta
         run: |
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
           VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' | head -n 1)
           APP_ID=$(grep -E '^\s*applicationId\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
+          ADMOB_APP_ID=$(grep -A1 'com.google.android.gms.ads.APPLICATION_ID' app/src/main/AndroidManifest.xml | sed -nE 's/.*android:value="([^"]+)".*/\1/p' | head -n 1 || true)
           echo "version_name=${VERSION_NAME:-1.7}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE:-8}" >> "$GITHUB_OUTPUT"
           echo "app_id=${APP_ID:-com.ismailtg.easyphotoeditor.bd26}" >> "$GITHUB_OUTPUT"
+          echo "admob_app_id=${ADMOB_APP_ID:-MISSING}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
@@ -197,7 +199,7 @@ jobs:
       - name: Upload Release APK & AAB
         uses: actions/upload-artifact@v6
         with:
-          name: EasyPhotoEditor-v${{ steps.app_meta.outputs.version_name }}
+          name: EasyPhotoEditor-v${{ steps.app_meta.outputs.version_name }}-${{ steps.app_meta.outputs.version_code }}
           path: release-output/*
           retention-days: 30
 
@@ -216,6 +218,10 @@ jobs:
             echo "## Easy Photo Editor Build Summary"
             echo "- **Package ID:** \`${{ steps.app_meta.outputs.app_id }}\`"
             echo "- **Version:** \`${{ steps.app_meta.outputs.version_name }}\` (code \`${{ steps.app_meta.outputs.version_code }}\`)"
+            echo "- **AdMob App ID:** \`${{ steps.app_meta.outputs.admob_app_id }}\`"
             echo "- **Signed with Release Keystore:** \`${{ steps.check_secrets.outputs.has_keystore }}\`"
             echo "- **Secrets Status:** BASE64=\`${{ steps.check_secrets.outputs.status_b64 }}\`, STORE_PASS=\`${{ steps.check_secrets.outputs.status_store }}\`, ALIAS=\`${{ steps.check_secrets.outputs.status_alias }}\`, KEY_PASS=\`${{ steps.check_secrets.outputs.status_key }}\`"
+            echo ""
+            echo "### Built Artifacts"
+            ls -lh release-output/ 2>/dev/null || echo "No artifacts found"
           } >> "$GITHUB_STEP_SUMMARY"
