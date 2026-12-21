@@ -90,6 +90,8 @@ dependencies {
     implementation(libs.guava)
     implementation(libs.mlkit.segmentation.selfie)
     implementation(libs.play.services.ads)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.play.hsdp)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
