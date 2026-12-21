@@ -6,3 +6,5 @@
 -dontwarn javax.annotation.**
 -dontwarn org.checkerframework.**
 -dontwarn com.google.errorprone.**
+-keep public class com.google.android.gms.ads.** { public *; }
+-dontwarn com.google.android.gms.ads.**

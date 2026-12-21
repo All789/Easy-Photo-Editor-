@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ads.AdManager
 import com.example.ui.EditorScreen
 import com.example.ui.HomeScreen
 import com.example.ui.IntroScreen
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AdManager.initializeAsync(applicationContext)
         setContent {
             EasyPhotoEditorTheme {
                 val editorViewModel: EditorViewModel = viewModel()
@@ -42,6 +44,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenPrivacyPolicy = {
                                 currentScreen = CurrentScreen.PRIVACY_POLICY
+                            },
+                            onExitApp = {
+                                finish()
                             }
                         )
                     }

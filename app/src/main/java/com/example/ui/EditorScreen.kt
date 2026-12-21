@@ -107,6 +107,7 @@ import com.example.viewmodel.addPhotoBottomBannerWithName
 import com.example.viewmodel.addStickerLayer
 import com.example.viewmodel.addTickMarkStampLayer
 import com.example.viewmodel.applyCropAndAdaptCanvas
+import com.example.ads.AdManager
 import com.example.viewmodel.applyCutoutBrushOrErase
 import com.example.viewmodel.applyOutlineCutout
 import com.example.viewmodel.applySemanticCutout
@@ -147,6 +148,10 @@ fun EditorScreen(
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var hasUnsavedChanges by remember(uiState.projectId) { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        AdManager.preloadInterstitial(context)
+    }
+
     LaunchedEffect(uiState.canUndo) {
         if (uiState.canUndo) {
             hasUnsavedChanges = true
@@ -173,7 +178,9 @@ fun EditorScreen(
                 showExitConfirmDialog = true
             }
             else -> {
-                onNavigateHome()
+                AdManager.showInterstitialIfReady(context) {
+                    onNavigateHome()
+                }
             }
         }
     }
@@ -811,6 +818,7 @@ fun EditorScreen(
                     hasUnsavedChanges = false
                     showSaveQuestionDialog = false
                     viewModel.clearExportedBitmap()
+                    AdManager.showInterstitialIfReady(context)
                 }
             },
             onSaveProject = {
@@ -818,6 +826,7 @@ fun EditorScreen(
                 hasUnsavedChanges = false
                 showSaveQuestionDialog = false
                 viewModel.clearExportedBitmap()
+                AdManager.showInterstitialIfReady(context)
             },
             onShare = {
                 scope.launch {
@@ -836,7 +845,9 @@ fun EditorScreen(
             },
             onDiscardAndExit = {
                 showExitConfirmDialog = false
-                onNavigateHome()
+                AdManager.showInterstitialIfReady(context) {
+                    onNavigateHome()
+                }
             }
         )
     }

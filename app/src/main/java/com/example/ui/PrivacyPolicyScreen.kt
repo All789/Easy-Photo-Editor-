@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.ads.BannerAdFooter
 import com.example.ui.theme.AccentGreen
 import com.example.ui.theme.BorderColor
 import com.example.ui.theme.DarkBackground
@@ -138,6 +140,9 @@ fun PrivacyPolicyScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkSurface)
             )
+        },
+        bottomBar = {
+            BannerAdFooter(modifier = Modifier.navigationBarsPadding())
         }
     ) { padding ->
         Column(
@@ -200,7 +205,7 @@ fun PrivacyPolicyScreen(
             PrivacyPolicySectionCard(
                 icon = Icons.Default.Shield,
                 title = stringResource(R.string.privacy_policy_no_tracking_title),
-                body = "We do not sell, rent, or share your personal data. Easy Photo Editor contains zero hidden behavioral tracking and respects user privacy at every step."
+                body = "Easy Photo Editor uses Google AdMob to display banner and interstitial ads that keep the app free. AdMob may process your device Advertising ID and basic diagnostic data under Google's Privacy Policy. Your edited photos remain strictly on your device and are never uploaded or shared with advertisers."
             )
 
             // Developer Info Card (Pre-filled)
