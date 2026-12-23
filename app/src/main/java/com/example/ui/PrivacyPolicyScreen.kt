@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
@@ -184,12 +183,6 @@ fun PrivacyPolicyScreen(
             }
 
             // Privacy Policy Sections
-            PrivacyPolicySectionCard(
-                icon = Icons.Default.CameraAlt,
-                title = stringResource(R.string.privacy_policy_camera_title),
-                body = "Camera access is requested only when you choose to capture a new photo inside the app. Captured images stay strictly on your device and are never transmitted or recorded in the background."
-            )
-
             PrivacyPolicySectionCard(
                 icon = Icons.Default.PhotoLibrary,
                 title = stringResource(R.string.privacy_policy_storage_title),

@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -77,7 +76,6 @@ import com.example.R
 import com.example.ads.BannerAdFooter
 import com.example.model.ProjectItem
 import com.example.processing.ImageProcessor
-import com.example.ui.camera.CameraCaptureDialog
 import com.example.ui.setup.PageSetupDialog
 import com.example.ui.theme.AccentRed
 import com.example.ui.theme.BorderColor
@@ -111,13 +109,12 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     var showNewProjectDialog by rememberSaveable { mutableStateOf(false) }
-    var showCameraDialog by rememberSaveable { mutableStateOf(false) }
     var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var showExitDialog by rememberSaveable { mutableStateOf(false) }
     var pendingBgRemoveMode by rememberSaveable { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = !showNewProjectDialog && !showCameraDialog && !showSettingsDialog && !showExitDialog) {
+    BackHandler(enabled = !showNewProjectDialog && !showSettingsDialog && !showExitDialog) {
         showExitDialog = true
     }
 
@@ -183,7 +180,6 @@ fun HomeScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    onTakePhoto = { showCameraDialog = true },
                     onRemoveBg = {
                         pendingBgRemoveMode = true
                         galleryPicker.launch(
@@ -243,20 +239,6 @@ fun HomeScreen(
         )
     }
 
-    if (showCameraDialog) {
-        CameraCaptureDialog(
-            onDismiss = { showCameraDialog = false },
-            onPhotoCaptured = { bitmap ->
-                showCameraDialog = false
-                if (!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
-                    viewModel.openWithPhotoDirectly(bitmap, "Camera Photo")
-                    onOpenEditor(false)
-                } else {
-                    localError = "Captured photo could not be opened. Please try again."
-                }
-            }
-        )
-    }
     if (showSettingsDialog) {
         HomeSettingsDialog(
             onDismiss = { showSettingsDialog = false },
@@ -612,7 +594,6 @@ private fun HomeSettingsDialog(
 fun PrimaryActionsSection(
     onNewProject: () -> Unit,
     onOpenImage: () -> Unit,
-    onTakePhoto: () -> Unit,
     onRemoveBg: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -641,30 +622,56 @@ fun PrimaryActionsSection(
                     .testTag("home_open_image_card")
             )
         }
+        HomeWideActionCard(
+            title = "AI Remove BG",
+            subtitle = "Pick a photo for instant transparent cutout",
+            icon = Icons.Default.AutoFixHigh,
+            accentColor = Color(0xFFF59E0B),
+            onClick = onRemoveBg,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_bg_remover_card")
+        )
+    }
+}
+
+@Composable
+private fun HomeWideActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        border = BorderStroke(1.dp, BorderColor)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            HomeActionCard(
-                title = "Camera Capture",
-                subtitle = "Shoot & edit instantly",
-                icon = Icons.Default.CameraAlt,
-                accentColor = Color(0xFF8B5CF6),
-                onClick = onTakePhoto,
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("home_camera_card")
-            )
-            HomeActionCard(
-                title = "AI Remove BG",
-                subtitle = "Instant transparent cutout",
-                icon = Icons.Default.AutoFixHigh,
-                accentColor = Color(0xFFF59E0B),
-                onClick = onRemoveBg,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("home_bg_remover_card")
-            )
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accentColor.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = TextSecondary, fontSize = 11.sp)
+            }
         }
     }
 }
